@@ -28,6 +28,30 @@ server = MCPServer(
 server.tool()(tools.search_glossary)
 
 # TODO(Basic homework): expose get_lecture_summary as well
+server.tool()(tools.get_lecture_summary)
+
+@server.tool()
+def make_quiz(lecture: int) -> str:
+    """Create a practice quiz for an available AIE2026 lecture.
+
+    Use when a learner requests a review question for a particular lecture.
+    The lecture argument must identify a session with glossary entries.
+    If unavailable, return a corrective message rather than inventing a quiz.
+    """
+    available = sorted({
+        entry["lecture"] for entry in tools.load_glossary()
+        if isinstance(entry.get("lecture"), int)
+        and not isinstance(entry["lecture"], bool)
+    })
+    if lecture not in available:
+        choices = ", ".join(f"{number:02d}" for number in available)
+        return (
+            f"Cannot create a quiz for Lecture {lecture:02d}: "
+            f"this lecture has no available glossary entries. "
+            f"Choose an available lecture number: {choices}."
+        )
+    return tools.make_quiz(lecture)
+
 
 
 def main() -> None:
