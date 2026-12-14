@@ -33,8 +33,8 @@ MLFLOW_DIR = ROOT / ".cache" / "mlflow"
 EXPERIMENT = "lec08-gate"
 
 # Match the citation supplied by the localized DB, or the plain Lecture N / PDF p.N fallback.
-CITATION = re.compile('(?i)\\bLecture\\s+(?P<lecture>\\d+)\\s*[·•,:–-]?\\s*(?:(?:translated\\ PDF|Japanese\\ source|PDF)\\s*[,،:]?\\s*)?(?:p(?:age)?\\.?)\\s*(?P<page>\\d+)')
-CHECK_NAMES = {'citation': 'Citation', 'searched': 'Search', 'no_search_error': 'No search error', 'expected_lecture': 'Expected lecture'}
+CITATION = re.compile('(?i)\\bLecture\\s+(?P<lecture>\\d+)\\s*[·•,:–-]?\\s*(?:(?:translated\\ PDF|Japanese\\ source|PDF)\\s*[,،:]?\\s*)?(?:p(?:age)?\\.?)\\s*(?P<page>\\d+)(?P<more_pages>(?:\\s*[,،]\\s*p(?:age)?\\.?\\s*\\d+)*)')
+CHECK_NAMES = {'citation': 'Citation', 'searched': 'Search', 'no_search_error': 'No search error', 'expected_lecture': 'Expected lecture', 'cited_pages_retrieved': 'Cited pages'}
 
 # Inputs that determine an answer, mapped to the fields recorded in an MLflow run.
 CATEGORIES = {
@@ -150,19 +150,30 @@ def stage0(current: dict, baseline: dict | None) -> bool:
 
 
 # ---------------------------------------------------------------- Stage 1
+def citation_pages(text: str) -> set[tuple[int, int]]:
+    """Parse primary citation pages, excluding linked document representations."""
+    pages = set()
+    for match in CITATION.finditer(text):
+        lecture = int(match["lecture"])
+        pages.add((lecture, int(match["page"])))
+        pages.update((lecture, int(page)) for page in re.findall(r"\d+", match["more_pages"]))
+    return pages
+
+
 def check_answer(answer: str, called: list[str], search_errors: list[str], expect_lecture: int,
                  retrieved: set[tuple[int, int]]) -> dict:
     """Evaluate each rule without calling an LLM.
 
     retrieved contains pairs of (lecture, cited page) returned by search.
     """
-    cited = {int(match["lecture"]) for match in CITATION.finditer(answer)}
-    # TODO(Lecture 08 implementation): Check that cited pages are in retrieved.
+    pages = citation_pages(answer)
+    cited = {lecture for lecture, _ in pages}
     return {
         "citation": bool(cited),
         "searched": "search_materials" in called,
         "no_search_error": not search_errors,
         "expected_lecture": expect_lecture in cited,
+        "cited_pages_retrieved": pages <= retrieved,
     }
 
 
@@ -185,9 +196,8 @@ def run_case(agent, case: dict, model) -> dict:
             if payload.get("error"):
                 search_errors.append(payload["error"])
             for hit in payload.get("results", []):
-                label = CITATION.search(hit.get("citation") or "")
-                page = int(label["page"]) if label else hit["page"]
-                retrieved.add((hit["lecture"], page))
+                pages = citation_pages(hit.get("citation") or "")
+                retrieved.update(pages or {(hit["lecture"], hit["page"])})
     answer = str(result.output)
     checks = check_answer(answer, called, search_errors, case["expect_lecture"], retrieved)
     usage = result.usage
